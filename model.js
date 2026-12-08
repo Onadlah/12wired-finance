@@ -21,7 +21,7 @@ export function money(value,nullable=false){
  if(!s)throw Error('A required amount is missing');let n=Number(s)*(neg?-1:1);if(!Number.isFinite(n)||Math.abs(n)>1e15)throw Error('Invalid or unsupported amount');return Math.round((n+Number.EPSILON)*100)/100;
 }
 // Tax % is held as percentage points (2.5 means 2.5%). A trailing "%" is accepted.
-export function percent(value){if(value===null||value===undefined||String(value).trim()==='')return null;const n=money(String(value).trim().replace(/%$/,''));if(n<0||n>=100)throw Error('Tax % must be at least 0 and below 100');return n}
+export function percent(value){if(value===null||value===undefined||String(value).trim()==='')return null;const s=String(value).trim().replace(/\s*%$/,'').replace(',','.');if(s==='-')return 0;if(!/^-?(\d+(\.\d*)?|\.\d+)$/.test(s))throw Error('Tax % must be a number, for example 2.5');const n=Math.round(Number(s)*1e4)/1e4;if(n<0||n>=100)throw Error('Tax % must be at least 0 and below 100');return n}
 // Tax amount from a rate. WHT gross-up: the vendor receives the base, so the billed total is
 // base ÷ (1 − rate), rounded to whole rupiah. Other treatments: base × rate. "No tax" and
 // "Tax included in receipt" give zero.
