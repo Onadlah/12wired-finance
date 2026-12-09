@@ -29,23 +29,29 @@ export async function api(route,r){
   for(const p of [...known.values()]){if(listed.some(x=>x.id===p.id))continue;try{const meta=await dbx.rpc('files/get_metadata',{path:dbx.safePath(masterPath(p))});if(meta['.tag']!=='file'||meta.id!==p.id)known.delete(p.id)}catch(e){if(e instanceof dbx.DropboxError&&e.status===409)known.delete(p.id)}}
   await remember();projects=[...known.values()].sort(byYear);return projects.map(p=>({id:p.id,name:p.name,demo:false}))}
  if(route==='events')return dbx.listEvents();
+ if(route==='project/check')return checkEvent(String(r?.event||''));
  if(route.startsWith('state?'))return load(new URLSearchParams(route.split('?')[1]).get('project'));
  if(writing)throw Error('A save is already in progress. Please wait.');writing=true;
  try{return await action(route,r)}finally{writing=false}
 }
+// The event's FINANCE folder. It may be restricted to a few people, or open to everyone who can open
+// PROJECTS (Lalala 2027: other teams file quotations there). An open folder is used only after the person
+// creating the project confirms it. The app never deletes, moves or renames anything in the folder: it
+// creates a subfolder only when it is missing, and saves new files without overwriting.
+async function financeFor(event){if(!dbx.isEventPath(event))throw Error('Choose an event folder');const fin=await dbx.findFinanceFolder(event);if(!fin)throw Error('This event folder has no FINANCE folder. Ask the CEO to add one (for example 09 FINANCE), then try again.');if(fin.noAccess)throw Error('You are not on the access list of this event’s FINANCE folder.');return fin}
+async function checkEvent(event){const fin=await financeFor(event);const [check,items]=await Promise.all([dbx.checkAccess(fin.path),dbx.folderContents(fin.path)]);
+ const folders=items.filter(x=>x.folder).map(x=>x.name).sort((a,b)=>a.localeCompare(b)),has=n=>folders.some(f=>f.toLowerCase()===n.toLowerCase()),master=items.some(x=>!x.folder&&x.name.toLowerCase()===dbx.MASTER.toLowerCase()),subs=Object.values(dbx.SUBFOLDERS);
+ return {folder:fin.name,path:fin.path,restricted:check.restricted,restrictedAt:check.restrictedAt||'',error:check.error||'',master,existing:folders,reuse:subs.filter(has),add:master?[]:[...subs.filter(n=>!has(n)),dbx.MASTER]}}
 async function action(route,r){
  if(route==='project/new'){
-  const event=String(r.event||'');if(!dbx.isEventPath(event))throw Error('Choose an event folder');
-  const fin=await dbx.findFinanceFolder(event);
-  if(!fin)throw Error('This event folder has no FINANCE folder. Ask the CEO to add one (for example 09 FINANCE) and restrict it to the finance team, then try again.');
-  if(fin.noAccess)throw Error('You are not on the access list of this event’s FINANCE folder.');
+  const event=String(r.event||'');const fin=await financeFor(event);
   const check=await dbx.checkAccess(fin.path);
-  if(check.restricted===false)throw Error('This FINANCE folder is open to everyone who can open PROJECTS. Ask the CEO to restrict it to the finance team, then try again.');
-  if(check.restricted!==true)throw Error('Could not confirm that this FINANCE folder is restricted. '+(check.error||''));
   const [, ,year,eventName]=event.split('/'),name=String(r.name||'').trim()||eventName;
   const label=eventName.includes(year)?eventName:`${eventName} (${year})`;
   try{const meta=await dbx.rpc('files/get_metadata',{path:dbx.safePath(fin.path+'/'+dbx.MASTER)});if(meta['.tag']==='file'){const entry={id:meta.id,path:fin.path,year,event:eventName,name:label};known.set(entry.id,entry);await remember();if(!projects.some(x=>x.id===entry.id))projects.push(entry);accessCache.set(entry.id,{at:Date.now(),value:check});return {id:entry.id,name:entry.name,existed:true}}}catch(e){if(!(e instanceof dbx.DropboxError&&e.status===409))throw e}
-  const p=projectDefaults(name);for(const sub of Object.values(dbx.SUBFOLDERS))await dbx.ensureFolder(fin.path+'/'+sub);
+  if(check.restricted!==true&&!r.openFolder)throw Error(check.restricted===false?'This FINANCE folder is open to everyone who can open PROJECTS. Tick the box to confirm that is intended, then create the project.':'Could not confirm who can open this FINANCE folder. '+(check.error||'')+' Tick the box to create the project anyway.');
+  const p=projectDefaults(name);if(check.restricted!==true){const who=await dbx.whoAmI();p.openFolder={by:who.name||who.email||'',at:now()}}
+  for(const sub of Object.values(dbx.SUBFOLDERS))await dbx.ensureFolder(fin.path+'/'+sub);
   const data={project:p,expenses:[],documents:[],history:[{at:now(),message:'Created project in Dropbox'}],path:fin.path};
   let meta;try{meta=await dbx.upload(fin.path+'/'+dbx.MASTER,await buildWorkbook(data))}catch(e){if(e instanceof dbx.DropboxError&&e.summary.includes('conflict'))throw Error('This event already has Master Finance.xlsx in its FINANCE folder. Refresh from Dropbox to open it.');throw e}
   const entry={id:meta.id,path:fin.path,year,event:eventName,name:label};known.set(entry.id,entry);await remember();projects.push(entry);accessCache.set(entry.id,{at:Date.now(),value:check});return {id:entry.id,name:entry.name};

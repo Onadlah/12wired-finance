@@ -325,3 +325,6 @@ dialog .busybar-label{top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 104
 .sheet-row{align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line);margin:0}
 .sheet-row small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
 #sheetsForm h3{margin-top:18px}
+.folder-check p{margin:0 0 6px}
+.folder-check p:last-child{margin-bottom:0}
+.folder-check .check{margin-top:10px;align-items:flex-start}

@@ -89,6 +89,8 @@ export async function listEvents(){
  for(const year of years){const events=(await listAll(PROJECTS_ROOT+'/'+year)).filter(e=>e['.tag']==='folder'&&okName(e.name)).map(e=>({name:e.name,path:`${PROJECTS_ROOT}/${year}/${e.name}`})).sort((a,b)=>a.name.localeCompare(b.name));if(events.length)groups.push({year,events})}
  return groups;
 }
+// What is directly inside a FINANCE folder: names only, read-only. Used to show what the app keeps and adds.
+export async function folderContents(path){if(!isFinanceFolder(path))throw Error('Unexpected Dropbox path');return (await listAll(path)).map(e=>({name:e.name,folder:e['.tag']==='folder'}))}
 export async function findFinanceFolder(eventPath){if(!isEventPath(eventPath))throw Error('Unexpected Dropbox path');const found=(await listAll(eventPath)).filter(e=>e['.tag']==='folder'&&FINANCE_NAME.test(e.name));if(!found.length)return null;if(found.length>1)throw Error('This event has more than one FINANCE folder. Keep one, then try again.');const e=found[0];return {path:eventPath+'/'+e.name,name:e.name,noAccess:!!e.sharing_info?.no_access}}
 // Restricted means a shared folder that does not inherit access from the folder above it ("no_inherit"):
 // only the people and groups on its own list can open it. The restriction may sit on the FINANCE folder
