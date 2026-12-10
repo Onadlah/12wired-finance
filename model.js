@@ -44,7 +44,9 @@ export const AWAITING_HEAD='12WIRED amount to be filled by the project head';
 export function readiness(e,docs){
  if(isInternal(e))return e.billable===null||e.billable===undefined?[AWAITING_HEAD]:[];
  const issues=[];if(!String(e.costType??'').trim())issues.push('Cost type missing');
- const found=e.documents.map(id=>docs.find(d=>d.id===id)).filter(d=>d&&['Invoice','Quotation'].includes(d.kind));
+  // A file deleted or moved in Dropbox by hand is marked missing when the master is read: it no longer counts.
+ const attached=e.documents.map(id=>docs.find(d=>d.id===id)).filter(Boolean),gone=attached.filter(d=>d.missing),found=attached.filter(d=>!d.missing&&['Invoice','Quotation'].includes(d.kind));
+ if(gone.length)issues.push('File missing in Dropbox: '+gone.map(d=>d.name).join(', '));
  if(!found.length)issues.push('Invoice or quotation missing');else if(!e.documentChecked)issues.push('Confirm document matches the cost');
  return issues;
 }

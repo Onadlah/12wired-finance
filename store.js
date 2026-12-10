@@ -1,6 +1,6 @@
-import * as dbx from './dropbox.js?v=2026-12-10.3';
-import {uid,now,clone,projectDefaults,validateExpense,validateSettings,decorate,finalReady,hash,version,contentHash,fields} from './model.js?v=2026-12-10.3';
-import {buildWorkbook,readWorkbook,readUpload} from './workbook.js?v=2026-12-10.3';
+import * as dbx from './dropbox.js?v=2026-12-10.4';
+import {uid,now,clone,projectDefaults,validateExpense,validateSettings,decorate,finalReady,hash,version,contentHash,fields} from './model.js?v=2026-12-10.4';
+import {buildWorkbook,readWorkbook,readUpload} from './workbook.js?v=2026-12-10.4';
 // A project is one event's FINANCE folder: /PROJECTS/<year>/<event>/<nn FINANCE>/Master Finance.xlsx.
 // The app refers to it by the master file's Dropbox ID ("key"); the workbook keeps its own project ID.
 let projects=[],cache=new Map(),imports=new Map(),known=new Map(),recalledFor=null,accessCache=new Map(),writing=false;
@@ -15,7 +15,10 @@ async function remember(){try{localStorage.setItem(await knownKey(),JSON.stringi
 const byYear=(a,b)=>b.year.localeCompare(a.year)||a.event.localeCompare(b.event);
 function find(key){const p=projects.find(p=>p.id===key);if(!p)throw Error('Project not found. Refresh the project list.');return p}
 async function access(p,fresh=false){const c=accessCache.get(p.id);if(!fresh&&c&&Date.now()-c.at<ACCESS_TTL)return c.value;const value=await dbx.checkAccess(p.path);accessCache.set(p.id,{at:Date.now(),value});return value}
-async function load(key){const p=find(key),{bytes,meta}=await dbx.download(masterPath(p));const data=await readWorkbook(bytes);Object.assign(data,{revision:meta.rev,path:p.path,key,event:p.event,year:p.year,access:await access(p)});const who=await dbx.whoAmI();data.account={name:who.name,email:who.email};cache.set(key,data);return clone(data)}
+async function load(key){const p=find(key),{bytes,meta}=await dbx.download(masterPath(p));const data=await readWorkbook(bytes);Object.assign(data,{revision:meta.rev,path:p.path,key,event:p.event,year:p.year,access:await access(p)});const who=await dbx.whoAmI();data.account={name:who.name,email:who.email};
+ // Mark attached files that are no longer in the FINANCE folder (deleted or moved in Dropbox by hand).
+ try{const have=new Set((await dbx.financeFiles(p.path)).map(f=>f.path.toLowerCase()));for(const d of data.documents)d.missing=!String(d.path).startsWith('/')&&!have.has(String(d.path).toLowerCase())}catch{}decorate(data);
+ cache.set(key,data);return clone(data)}
 async function unchanged(key,expected){const data=await load(key);if(!expected||data.revision!==expected)throw Error('This master changed in Dropbox. Your changes were not saved. Close this form, refresh from Dropbox and review the latest values before retrying.');return data}
 async function save(data,message){if(data.expenses.length>MAX)throw Error('Pilot limit: 2,000 expenses per project');data.history.unshift({at:now(),message});data.history=data.history.slice(0,100);const bytes=await buildWorkbook(data);const meta=await dbx.upload(masterPath(data),bytes,data.revision);data.revision=meta.rev;cache.set(data.key,clone(decorate(data)));return data}
 // Rows typed into a report sheet in Excel would be wiped when the app rebuilds that sheet, so saving pauses
@@ -85,12 +88,14 @@ async function action(route,r){
   const fresh=!!raw.documentChecked&&!old?.documentChecked;if(old&&!fresh&&await contentHash(e)!==await contentHash(old))e.documentChecked=false;
   const link=Array.isArray(r.link)?r.link:[],files=checkFiles(r.files);if(link.length>20)throw Error('Too many linked documents');
   for(const id of link){if(!data.documents.some(d=>d.id===id))throw Error('A linked document is missing from the master. Refresh and try again.');if(!e.documents.includes(id))e.documents.push(id)}
+  // Remove: the file comes off this expense; the file itself stays in Dropbox.
+  const unlink=Array.isArray(r.unlink)?r.unlink.map(String):[];const had=e.documents.length;e.documents=e.documents.filter(id=>!unlink.includes(id));const removed=had-e.documents.length;
   const picks=checkPicks(r.pick);if(files.length+picks.length>5)throw Error('Attach at most 5 files in one save');const ctx={};
   const added=[];for(const f of files){const d=await storeDocument(data,e,f,ctx);added.push(d);if(!e.documents.includes(d.id))e.documents.push(d.id)}
   for(const p of picks){const d=await linkDocument(data,p);added.push(d);if(!e.documents.includes(d.id))e.documents.push(d.id)}
-  if(added.length&&!fresh)e.documentChecked=false;
+  if((added.length||removed)&&!fresh)e.documentChecked=false;
   e.version=await version(e);data.expenses=old?data.expenses.map(x=>x.id===old.id?e:x):[...data.expenses,e];
-  try{await save(data,(old?'Updated':'Added')+' expense: '+e.description+(added.length?` with ${added.length} document${added.length>1?'s':''}`:''))}catch(err){if(added.length)throw Error('The document is in the FINANCE folder, but the expense could not be saved. Refresh and save again. '+err.message);throw err}
+  try{await save(data,(old?'Updated':'Added')+' expense: '+e.description+(added.length?` with ${added.length} document${added.length>1?'s':''}`:'')+(removed?`; removed ${removed} file${removed>1?'s':''} from it (still in Dropbox)`:''))}catch(err){if(added.length)throw Error('The document is in the FINANCE folder, but the expense could not be saved. Refresh and save again. '+err.message);throw err}
   return {...e,added:added.length,linkedInstead:ctx.found||[]};
  }
  if(route==='expense/delete'){expense(data,r.id,r.version);data.expenses=data.expenses.filter(e=>e.id!==r.id);await save(data,'Removed expense from master; supporting files retained');return {ok:true}}

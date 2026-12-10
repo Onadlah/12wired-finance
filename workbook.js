@@ -1,4 +1,4 @@
-import {CATEGORIES,COST_TYPES,TAX_TYPES,fields,contentHash,version,validateExpense,decorate,uid,validDate,validateSettings,isInternal,taxFromRate} from './model.js?v=2026-12-10.3';
+import {CATEGORIES,COST_TYPES,TAX_TYPES,fields,contentHash,version,validateExpense,decorate,uid,validDate,validateSettings,isInternal,taxFromRate} from './model.js?v=2026-12-10.4';
 // Master input sheet. Finance may edit these columns directly in Excel.
 const HEADERS=['Expense ID','Category','Cost type','Date','Vendor / team','Description','Quantity','Duration','Unit','Unit price','Base amount','Tax treatment','Tax %','Tax adjustment','Billable amount','Payable amount','Paid amount','Reference','Notes','Supporting files (app managed)','Document status (app managed)'];
 const KEYS=['id','category','costType','date','vendor','description','qty','duration','unit','price','baseAmount','taxType','taxPct','taxAmount','billable','payable','paid','reference','notes'];
@@ -70,7 +70,7 @@ function sheetsBehind(wb,data){const out=[];for(const cat of CATEGORIES){const s
 function metaRows(wb,data,sheets=null){
  const s=wb.addWorksheet('_12W App Data',{state:'veryHidden'});
  s.addRow(['12WIRED_FINANCE_MASTER',1]);s.addRow(['project',JSON.stringify(data.project)]);
- for(const d of data.documents)s.addRow(['document',JSON.stringify(d)]);
+ for(const d of data.documents)s.addRow(['document',JSON.stringify({...d,missing:undefined})]);
  for(const e of data.expenses)s.addRow(['expense',JSON.stringify({id:e.id,documents:e.documents,documentChecked:e.documentChecked,source:e.source,sourceKey:e.sourceKey,contentHash:e.contentHash,updated:e.updated,...(sheets?{sheet:e.category,sheetKey:rowKey(e.vendor,e.description,e.billable)}:{})})]);
  for(const h of data.history.slice(0,100))s.addRow(['history',JSON.stringify(h)]);
  if(sheets)s.addRow(['sheets',1]);
