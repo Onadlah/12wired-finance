@@ -1,7 +1,7 @@
-import {api as storageApi,exportReportFile,documentFile,masterFile,folderAccess} from './store.js';
-import {connectDropbox,finishConnection,connected,disconnect,REDIRECT} from './dropbox.js';
-import {grouped, numericValue, enhanceNumbers} from './numbers.js';
-import {COST_TYPES,TAX_TYPES,INTERNAL,isInternal,taxFromRate,percent} from './model.js';
+import {api as storageApi,exportReportFile,documentFile,masterFile,folderAccess} from './store.js?v=2026-12-10.3';
+import {connectDropbox,finishConnection,connected,disconnect,REDIRECT} from './dropbox.js?v=2026-12-10.3';
+import {grouped, numericValue, enhanceNumbers} from './numbers.js?v=2026-12-10.3';
+import {COST_TYPES,TAX_TYPES,INTERNAL,isInternal,taxFromRate,percent} from './model.js?v=2026-12-10.3';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>new Intl.NumberFormat('en-US',{maximumFractionDigits:2}).format(n||0);
@@ -16,7 +16,7 @@ const LOGO='<img class="logo" src="brand/logo.png" alt="12WIRED" width="640" hei
 const refreshIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>';
 let projects=[],state=null,view='overview',search='',filter='',category='',upload=null,preview=null;
 let current=localStorage.getItem('12wired-mobile-project');
-const APP_VERSION='2026-12-10.2';
+const APP_VERSION='2026-12-10.3';
 let busyCount=0,importDocs=[];
 function busy(label){busyCount++;document.documentElement.classList.add('is-busy');const m=$('#modal'),hosts=m&&m.open?[m]:[document.body];for(const host of hosts){let b=host.querySelector(':scope>.busybar');if(!b){b=document.createElement('div');b.className='busybar';b.setAttribute('role','status');b.innerHTML='<span class="busybar-line"></span><span class="busybar-label"></span>';host.prepend(b)}b.querySelector('.busybar-label').textContent=label}return ()=>{busyCount=Math.max(0,busyCount-1);if(!busyCount){document.documentElement.classList.remove('is-busy');document.querySelectorAll('.busybar').forEach(x=>x.remove())}}}
 async function withBusy(label,work){const done=busy(label);try{return await work()}finally{done()}}
@@ -127,5 +127,12 @@ function newProject(){const modal=$('#modal');modal.innerHTML=`<div class="modal
  on('#f-name','input',e=>{e.target.dataset.auto='0'});
  on('#newProjectForm','submit',async ev=>{ev.preventDefault();const f=ev.target.elements;const p=await api('project/new',{event:f.event.value,name:f.name.value,openFolder:!!$('#openOk')?.checked});current=p.id;upload=null;preview=null;modal.close();view=p.existed?'overview':'settings';await refresh(true);scrollTo(0,0);toast(p.existed?'This event already has a finance master. It is now open.':'Project created in '+f.event.selectedOptions[0].textContent+'. Confirm the billing settings next.')})}
 function accessCard(){const a=state.access||{};const status=a.restricted===true?'<span class="tag green">Restricted</span>':a.restricted===false?`<span class="tag ${state.project?.openFolder?'amber':'red'}">Open to everyone in PROJECTS</span>`:'<span class="tag amber">Not confirmed</span>';const label=t=>({owner:'Owner',editor:'Can edit',viewer:'Can view',viewer_no_comment:'Can view',traverse:'Can pass through'}[t]||t);const people=[...(a.members||[]).map(m=>`<li><span><b>${esc(m.name)}</b>${m.email?`<small>${esc(m.email)}</small>`:''}</span>${m.access?`<span class="tag gray">${esc(label(m.access))}</span>`:''}</li>`),...(a.groups||[]).map(g=>`<li><span><b>Group: ${esc(g.name)}</b>${g.count!=null?`<small>${fmt(g.count)} people</small>`:''}</span>${g.access?`<span class="tag gray">${esc(label(g.access))}</span>`:''}</li>`)].join('');return `<section class="card access-card"><div class="card-body"><div class="access-head"><h2>Folder access</h2>${status}</div><p class="sub">This project’s files are in <b class="path">${esc(state.path)}</b></p><p class="sub">${a.restricted===true?'Only the people below can open this folder'+(a.restrictedAt&&a.restrictedAt!==state.path.split('/').pop()?' (the restriction is set on the folder '+esc(a.restrictedAt)+')':'')+'. The Dropbox team admin can also reach it from the admin console.':a.restricted===false?'Everyone who can open PROJECTS can open this folder, the master and its invoices.'+(state.project?.openFolder?` ${esc(state.project.openFolder.by||'The project creator')} accepted this when creating the project${state.project.openFolder.at?' on '+esc(String(state.project.openFolder.at).slice(0,10)):''}.`:' Ask the CEO to restrict it in Dropbox (folder, then Manage access) if only the finance team should see it.'):esc(a.error||'The app could not read the folder’s access list.')}</p>${people?`<ul class="people">${people}</ul>`:''}<button type="button" id="checkAccess">Check again</button></div></section>`}
-async function start(){try{await finishConnection();if(!connected()){connectionScreen();return}await refresh()}catch(err){connectionScreen(err.message)}}
+// After a release, a browser can keep serving the old files for a while. Compare with the published
+// version: on opening, reload once from fresh addresses; in a tab left open, offer a Reload button.
+async function publishedVersion(){try{const r=await fetch('version.json',{cache:'no-store'});if(!r.ok)return null;return (await r.json()).version||null}catch{return null}}
+function reloadFresh(version){const u=new URL(location.href);u.searchParams.set('v',version);u.searchParams.delete('code');u.searchParams.delete('state');location.replace(u.toString())}
+async function reloadIfOld(){if(/[?&](code|error)=/.test(location.search))return false;const v=await publishedVersion();if(!v||v===APP_VERSION)return false;let seen=null;try{seen=sessionStorage.getItem('12w-reloaded-for')}catch{}if(seen===v)return false;try{sessionStorage.setItem('12w-reloaded-for',v)}catch{}reloadFresh(v);return true}
+function offerReload(v){if(document.getElementById('updateBar'))return;document.body.insertAdjacentHTML('afterbegin',`<div id="updateBar" class="update-bar" role="status">A new version of the app (${esc(v)}) is ready. Save what you are typing, then <button type="button" id="reloadApp">Reload</button></div>`);document.getElementById('reloadApp').onclick=()=>reloadFresh(v)}
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState!=='visible')return;const v=await publishedVersion();if(v&&v!==APP_VERSION)offerReload(v)});
+async function start(){try{if(await reloadIfOld())return;await finishConnection();if(!connected()){connectionScreen();return}await refresh()}catch(err){connectionScreen(err.message)}}
 start();

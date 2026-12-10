@@ -1,6 +1,6 @@
-import * as dbx from './dropbox.js';
-import {uid,now,clone,projectDefaults,validateExpense,validateSettings,decorate,finalReady,hash,version,contentHash,fields} from './model.js';
-import {buildWorkbook,readWorkbook,readUpload} from './workbook.js';
+import * as dbx from './dropbox.js?v=2026-12-10.3';
+import {uid,now,clone,projectDefaults,validateExpense,validateSettings,decorate,finalReady,hash,version,contentHash,fields} from './model.js?v=2026-12-10.3';
+import {buildWorkbook,readWorkbook,readUpload} from './workbook.js?v=2026-12-10.3';
 // A project is one event's FINANCE folder: /PROJECTS/<year>/<event>/<nn FINANCE>/Master Finance.xlsx.
 // The app refers to it by the master file's Dropbox ID ("key"); the workbook keeps its own project ID.
 let projects=[],cache=new Map(),imports=new Map(),known=new Map(),recalledFor=null,accessCache=new Map(),writing=false;

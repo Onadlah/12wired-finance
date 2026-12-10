@@ -1,4 +1,4 @@
-import {CATEGORIES,COST_TYPES,TAX_TYPES,fields,contentHash,version,validateExpense,decorate,uid,validDate,validateSettings,isInternal,taxFromRate} from './model.js';
+import {CATEGORIES,COST_TYPES,TAX_TYPES,fields,contentHash,version,validateExpense,decorate,uid,validDate,validateSettings,isInternal,taxFromRate} from './model.js?v=2026-12-10.3';
 // Master input sheet. Finance may edit these columns directly in Excel.
 const HEADERS=['Expense ID','Category','Cost type','Date','Vendor / team','Description','Quantity','Duration','Unit','Unit price','Base amount','Tax treatment','Tax %','Tax adjustment','Billable amount','Payable amount','Paid amount','Reference','Notes','Supporting files (app managed)','Document status (app managed)'];
 const KEYS=['id','category','costType','date','vendor','description','qty','duration','unit','price','baseAmount','taxType','taxPct','taxAmount','billable','payable','paid','reference','notes'];
