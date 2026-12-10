@@ -66,6 +66,7 @@ async function action(route,r){
  }
  const data=await unchanged(r.project,route==='import/commit'?imports.get(r.id)?.revision:r.revision);
  if(data.sheetEdits?.length&&route!=='sheets/resolve')throw Error(pausedBySheets(data));
+ if(route==='sheets/rebuild'){if(!data.sheetsBehind?.length)return {updated:[]};const names=data.sheetsBehind;await save(data,`Updated the ${names.join(', ')} sheet${names.length>1?'s':''} after changes in the Expenses sheet in Excel`);return {updated:names}}
  if(route==='sheets/resolve'){
   const edits=data.sheetEdits||[];if(!edits.length)throw Error('Nothing to review: the report sheets match the Expenses sheet.');
   const add=new Set(Array.isArray(r.add)?r.add:[]),remove=new Set(Array.isArray(r.remove)?r.remove:[]),rows=edits.flatMap(x=>x.added),removable=new Set(edits.flatMap(x=>x.removed.map(y=>y.id)));
