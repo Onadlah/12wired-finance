@@ -10,6 +10,12 @@ export const PROJECTS_ROOT='/PROJECTS';
 export const MASTER='Master Finance.xlsx';
 export const SUBFOLDERS={invoices:'Invoices and Receipts',quotations:'Quotations',reports:'Reports'};
 const SUB=Object.values(SUBFOLDERS);
+// Since 10 Dec 2026 the app saves uploads by type inside Quotations, apart from the files others put in FINANCE
+// (other teams' automation saves quotations in Quotations; artist folders sit in Invoices and Receipts).
+// Older uploads stay where they were saved (directly in Invoices and Receipts or Quotations).
+export const KIND_FOLDERS={Invoice:'Quotations/Invoice',Quotation:'Quotations/Quotation','Payment evidence':'Quotations/Payment Evidence',Other:'Quotations/Other'};
+export const APP_FOLDERS=[SUBFOLDERS.quotations,...Object.values(KIND_FOLDERS),SUBFOLDERS.reports];
+const WRITE_DIRS=new Set([...SUB,...Object.values(KIND_FOLDERS)]);
 const NO_PROJECTS='This Dropbox account has no PROJECTS folder. Sign in with your 12WIRED team Dropbox account.';
 const TOKEN_KEY='12w-dropbox-session',STATE_KEY='12w-dropbox-pkce';
 const b64url=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
@@ -51,23 +57,36 @@ const okName=n=>!!n&&n!=='.'&&n!=='..'&&!/[\\\u0000-\u001f]/.test(n);
 const parts=path=>{if(typeof path!=='string'||path.includes('..'))return null;const s=path.split('/');return s[0]===''&&/^PROJECTS$/i.test(s[1]??'')&&/^\d{4}$/.test(s[2]??'')&&okName(s[3])?s:null};
 export function isEventPath(path){const s=parts(path);return !!s&&s.length===4}
 export function isFinanceFolder(path){const s=parts(path);return !!s&&s.length===5&&FINANCE_NAME.test(s[4])}
-// Every Dropbox path the app reads or writes passes here.
+// Every Dropbox path the app WRITES passes here: the master, the app's own folders, and files directly in them.
 export function safePath(path){
  const s=parts(path);if(!s||s.length<5||!FINANCE_NAME.test(s[4]))throw Error('Unexpected Dropbox path');
  const rest=s.slice(5);
  if(!rest.length||(rest.length===1&&rest[0]===MASTER))return path;
- if(SUB.includes(rest[0])&&(rest.length===1||(rest.length===2&&FILE.test(rest[1])&&!rest[1].startsWith('.'))))return path;
+ if(WRITE_DIRS.has(rest.join('/')))return path;
+ const file=rest[rest.length-1];if(WRITE_DIRS.has(rest.slice(0,-1).join('/'))&&FILE.test(file)&&!file.startsWith('.'))return path;
  throw Error('Unexpected Dropbox path');
 }
+// Paths the app only READS: anything inside a FINANCE folder, such as a quotation another team saved there.
+export function readPath(path){const s=parts(path);if(!s||s.length<6||s.length>14||!FINANCE_NAME.test(s[4])||!s.slice(5).every(okName))throw Error('Unexpected Dropbox path');return path}
 // Supporting documents are stored relative to the FINANCE folder ("Invoices and Receipts/<file>"),
 // so renaming or moving the event folder does not break the links.
-export function documentPath(financeFolder,relative){if(!isFinanceFolder(financeFolder))throw Error('Unexpected Dropbox path');const full=financeFolder+'/'+relative;safePath(full);const s=full.split('/');if(s.length!==7||s[5]===SUBFOLDERS.reports)throw Error('Unexpected document location');return full}
-export const folderFor=kind=>kind==='Quotation'?SUBFOLDERS.quotations:SUBFOLDERS.invoices;
+export function documentPath(financeFolder,relative){if(!isFinanceFolder(financeFolder))throw Error('Unexpected Dropbox path');const rel=String(relative||''),full=financeFolder+'/'+rel;readPath(full);if(rel===MASTER||rel.split('/')[0].toLowerCase()===SUBFOLDERS.reports.toLowerCase())throw Error('Unexpected document location');return full}
+export const folderFor=kind=>KIND_FOLDERS[kind]||KIND_FOLDERS.Other;
 
 // ---- File transfer -----------------------------------------------------------------------------
 const headerJSON=value=>JSON.stringify(value).replace(/[\u007f-￿]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
-export async function download(path){safePath(path);const res=await send('https://content.dropboxapi.com/2/files/download',{'Dropbox-API-Arg':headerJSON({path}),...await pathRoot()},undefined);const meta=JSON.parse(res.headers.get('Dropbox-API-Result')||'null');if(!meta?.rev)throw Error('Dropbox did not provide a file revision');return {bytes:new Uint8Array(await res.arrayBuffer()),meta}}
+export async function download(path){readPath(path);const res=await send('https://content.dropboxapi.com/2/files/download',{'Dropbox-API-Arg':headerJSON({path}),...await pathRoot()},undefined);const meta=JSON.parse(res.headers.get('Dropbox-API-Result')||'null');if(!meta?.rev)throw Error('Dropbox did not provide a file revision');return {bytes:new Uint8Array(await res.arrayBuffer()),meta}}
 export async function upload(path,bytes,rev=null){safePath(path);const mode=rev?{'.tag':'update',update:rev}:'add';const res=await send('https://content.dropboxapi.com/2/files/upload',{'Content-Type':'application/octet-stream','Dropbox-API-Arg':headerJSON({path,mode,autorename:false,strict_conflict:true,mute:true}),...await pathRoot()},bytes);return res.json()}
+// Every file inside a FINANCE folder, at any depth: for "Choose from Dropbox" and to spot a file that is already
+// there before uploading a copy. Read-only. Leaves out the master and Reports. content_hash is Dropbox's
+// fingerprint of the file's bytes (see dropboxHash).
+export async function financeFiles(financeFolder){if(!isFinanceFolder(financeFolder))throw Error('Unexpected Dropbox path');
+ let d=await rpc('files/list_folder',{path:financeFolder,recursive:true,limit:2000});const all=[...d.entries];while(d.has_more&&all.length<20000){d=await rpc('files/list_folder/continue',{cursor:d.cursor});all.push(...d.entries)}
+ const base=financeFolder.toLowerCase()+'/',reports=SUBFOLDERS.reports.toLowerCase()+'/';
+ return all.filter(e=>e['.tag']==='file'&&String(e.path_display||'').toLowerCase().startsWith(base)).map(e=>({path:e.path_display.slice(base.length),name:e.name,size:e.size||0,modified:e.server_modified||'',hash:e.content_hash||''})).filter(f=>f.path!==MASTER&&!f.path.toLowerCase().startsWith(reports)&&!f.name.startsWith('.'))}
+// Dropbox content hash: SHA-256 of each 4 MB block, then SHA-256 of those hashes joined.
+export async function dropboxHash(bytes){const B=4194304,blocks=[];for(let i=0;i<bytes.length;i+=B)blocks.push(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes.subarray(i,i+B))));const all=new Uint8Array(blocks.length*32);blocks.forEach((b,i)=>all.set(b,i*32));return [...new Uint8Array(await crypto.subtle.digest('SHA-256',all))].map(x=>x.toString(16).padStart(2,'0')).join('')}
+export async function exists(path){readPath(path);try{const m=await rpc('files/get_metadata',{path});return m['.tag']==='file'}catch(e){if(e instanceof DropboxError&&e.status===409)return false;throw e}}
 async function listAll(path){let d=await rpc('files/list_folder',{path,recursive:false,limit:2000});const out=[...d.entries];while(d.has_more){d=await rpc('files/list_folder/continue',{cursor:d.cursor});out.push(...d.entries);if(out.length>10000)break}return out}
 const notFound=e=>e instanceof DropboxError&&e.summary.includes('not_found');
 
@@ -112,7 +131,7 @@ export async function checkAccess(path){
  }catch(e){return {restricted:null,error:e.message,members:[],groups:[]}}
 }
 // Creates Invoices and Receipts, Quotations or Reports inside a FINANCE folder when missing. Nothing else.
-export async function ensureFolder(path){safePath(path);const s=path.split('/');if(s.length!==6)throw Error('Unexpected Dropbox path');try{return await rpc('files/create_folder_v2',{path,autorename:false})}catch(e){if(!(e instanceof DropboxError&&e.summary.startsWith('path/conflict/folder')))throw e}}
+export async function ensureFolder(path){safePath(path);if(!WRITE_DIRS.has(path.split('/').slice(5).join('/')))throw Error('Unexpected Dropbox path');try{return await rpc('files/create_folder_v2',{path,autorename:false})}catch(e){if(!(e instanceof DropboxError&&e.summary.startsWith('path/conflict/folder')))throw e}}
 
 // ---- File names ------------------------------------------------------------------------------
 export function readable(s,max=60){return String(s??'').normalize('NFKD').replace(/[̀-ͯ]/g,'').replace(/&/g,' and ').replace(/[^A-Za-z0-9_. ()-]+/g,' ').replace(/\.{2,}/g,'.').replace(/\s+/g,' ').trim().slice(0,max).trim()}

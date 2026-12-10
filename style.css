@@ -328,3 +328,12 @@ dialog .busybar-label{top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 104
 .folder-check p{margin:0 0 6px}
 .folder-check p:last-child{margin-bottom:0}
 .folder-check .check{margin-top:10px;align-items:flex-start}
+.pick-wrap{margin-top:4px}
+.pick-list{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto;margin-top:8px}
+.pick-item{display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card,transparent);font:inherit;color:inherit;cursor:pointer}
+.pick-item b{display:block;overflow-wrap:anywhere}
+.pick-item small{display:block;color:var(--muted);font-size:12px;margin-top:2px;overflow-wrap:anywhere}
+#dropboxList input[type=search]{width:100%;margin-top:6px}
+.doc>div{min-width:0;flex:1}
+.doc b,.doc a,.doc small{overflow-wrap:anywhere}
+.doc>button{flex:none}

@@ -30,6 +30,7 @@ export async function api(route,r){
   await remember();projects=[...known.values()].sort(byYear);return projects.map(p=>({id:p.id,name:p.name,demo:false}))}
  if(route==='events')return dbx.listEvents();
  if(route==='project/check')return checkEvent(String(r?.event||''));
+ if(route.startsWith('dropbox-files?'))return dropboxFiles(new URLSearchParams(route.split('?')[1]).get('project'));
  if(route.startsWith('state?'))return load(new URLSearchParams(route.split('?')[1]).get('project'));
  if(writing)throw Error('A save is already in progress. Please wait.');writing=true;
  try{return await action(route,r)}finally{writing=false}
@@ -40,8 +41,8 @@ export async function api(route,r){
 // creates a subfolder only when it is missing, and saves new files without overwriting.
 async function financeFor(event){if(!dbx.isEventPath(event))throw Error('Choose an event folder');const fin=await dbx.findFinanceFolder(event);if(!fin)throw Error('This event folder has no FINANCE folder. Ask the CEO to add one (for example 09 FINANCE), then try again.');if(fin.noAccess)throw Error('You are not on the access list of this event’s FINANCE folder.');return fin}
 async function checkEvent(event){const fin=await financeFor(event);const [check,items]=await Promise.all([dbx.checkAccess(fin.path),dbx.folderContents(fin.path)]);
- const folders=items.filter(x=>x.folder).map(x=>x.name).sort((a,b)=>a.localeCompare(b)),has=n=>folders.some(f=>f.toLowerCase()===n.toLowerCase()),master=items.some(x=>!x.folder&&x.name.toLowerCase()===dbx.MASTER.toLowerCase()),subs=Object.values(dbx.SUBFOLDERS);
- return {folder:fin.name,path:fin.path,restricted:check.restricted,restrictedAt:check.restrictedAt||'',error:check.error||'',master,existing:folders,reuse:subs.filter(has),add:master?[]:[...subs.filter(n=>!has(n)),dbx.MASTER]}}
+ const folders=items.filter(x=>x.folder).map(x=>x.name).sort((a,b)=>a.localeCompare(b)),has=n=>folders.some(f=>f.toLowerCase()===n.toLowerCase()),master=items.some(x=>!x.folder&&x.name.toLowerCase()===dbx.MASTER.toLowerCase()),subs=[dbx.SUBFOLDERS.quotations,dbx.SUBFOLDERS.reports];
+ return {folder:fin.name,path:fin.path,restricted:check.restricted,restrictedAt:check.restrictedAt||'',error:check.error||'',master,existing:folders,reuse:subs.filter(has),add:master?[]:[...subs.filter(n=>!has(n)),dbx.MASTER],kindFolders:Object.values(dbx.KIND_FOLDERS)}}
 async function action(route,r){
  if(route==='project/new'){
   const event=String(r.event||'');const fin=await financeFor(event);
@@ -51,7 +52,7 @@ async function action(route,r){
   try{const meta=await dbx.rpc('files/get_metadata',{path:dbx.safePath(fin.path+'/'+dbx.MASTER)});if(meta['.tag']==='file'){const entry={id:meta.id,path:fin.path,year,event:eventName,name:label};known.set(entry.id,entry);await remember();if(!projects.some(x=>x.id===entry.id))projects.push(entry);accessCache.set(entry.id,{at:Date.now(),value:check});return {id:entry.id,name:entry.name,existed:true}}}catch(e){if(!(e instanceof dbx.DropboxError&&e.status===409))throw e}
   if(check.restricted!==true&&!r.openFolder)throw Error(check.restricted===false?'This FINANCE folder is open to everyone who can open PROJECTS. Tick the box to confirm that is intended, then create the project.':'Could not confirm who can open this FINANCE folder. '+(check.error||'')+' Tick the box to create the project anyway.');
   const p=projectDefaults(name);if(check.restricted!==true){const who=await dbx.whoAmI();p.openFolder={by:who.name||who.email||'',at:now()}}
-  for(const sub of Object.values(dbx.SUBFOLDERS))await dbx.ensureFolder(fin.path+'/'+sub);
+  for(const sub of dbx.APP_FOLDERS)await dbx.ensureFolder(fin.path+'/'+sub);
   const data={project:p,expenses:[],documents:[],history:[{at:now(),message:'Created project in Dropbox'}],path:fin.path};
   let meta;try{meta=await dbx.upload(fin.path+'/'+dbx.MASTER,await buildWorkbook(data))}catch(e){if(e instanceof dbx.DropboxError&&e.summary.includes('conflict'))throw Error('This event already has Master Finance.xlsx in its FINANCE folder. Refresh from Dropbox to open it.');throw e}
   const entry={id:meta.id,path:fin.path,year,event:eventName,name:label};known.set(entry.id,entry);await remember();projects.push(entry);accessCache.set(entry.id,{at:Date.now(),value:check});return {id:entry.id,name:entry.name};
@@ -84,11 +85,13 @@ async function action(route,r){
   const fresh=!!raw.documentChecked&&!old?.documentChecked;if(old&&!fresh&&await contentHash(e)!==await contentHash(old))e.documentChecked=false;
   const link=Array.isArray(r.link)?r.link:[],files=checkFiles(r.files);if(link.length>20)throw Error('Too many linked documents');
   for(const id of link){if(!data.documents.some(d=>d.id===id))throw Error('A linked document is missing from the master. Refresh and try again.');if(!e.documents.includes(id))e.documents.push(id)}
-  const added=[];for(const f of files){const d=await storeDocument(data,e,f);added.push(d);if(!e.documents.includes(d.id))e.documents.push(d.id)}
+  const picks=checkPicks(r.pick);if(files.length+picks.length>5)throw Error('Attach at most 5 files in one save');const ctx={};
+  const added=[];for(const f of files){const d=await storeDocument(data,e,f,ctx);added.push(d);if(!e.documents.includes(d.id))e.documents.push(d.id)}
+  for(const p of picks){const d=await linkDocument(data,p);added.push(d);if(!e.documents.includes(d.id))e.documents.push(d.id)}
   if(added.length&&!fresh)e.documentChecked=false;
   e.version=await version(e);data.expenses=old?data.expenses.map(x=>x.id===old.id?e:x):[...data.expenses,e];
   try{await save(data,(old?'Updated':'Added')+' expense: '+e.description+(added.length?` with ${added.length} document${added.length>1?'s':''}`:''))}catch(err){if(added.length)throw Error('The document is in the FINANCE folder, but the expense could not be saved. Refresh and save again. '+err.message);throw err}
-  return {...e,added:added.length};
+  return {...e,added:added.length,linkedInstead:ctx.found||[]};
  }
  if(route==='expense/delete'){expense(data,r.id,r.version);data.expenses=data.expenses.filter(e=>e.id!==r.id);await save(data,'Removed expense from master; supporting files retained');return {ok:true}}
  if(route==='document/add'){
@@ -96,7 +99,7 @@ async function action(route,r){
   if(!e.documents.includes(d.id))e.documents.push(d.id);e.documentChecked=false;e.version=await version(e);try{await save(data,'Attached '+d.kind.toLowerCase()+': '+d.name)}catch(err){throw Error('The file is in the FINANCE folder ('+d.path.split('/')[0]+'), but its expense link could not be saved. Refresh and attach it again. '+err.message)}return d;
  }
  if(route==='import/commit'){const obj=imports.get(r.id);if(!obj||obj.project!==r.project||obj.committed)throw Error('This import was already used. Read it again.');const files=checkFiles(r.files);if(r.documentChecked&&!files.length)throw Error('Attach the document you checked these rows against, or untick the box.');const choices=new Map(r.choices.map(x=>[x.row,x.action])),targets=new Set(),made=[];let count=0,updated=0;for(const entry of obj.rows){const choice=choices.get(entry.row)||'skip';if(choice==='skip')continue;if(entry.errors.length)throw Error('Correct invalid rows before importing');let old=null;if(choice!=='new'){if(targets.has(choice))throw Error('Two rows cannot update the same expense');targets.add(choice);const match=entry.matches.find(m=>m.id===choice);if(!match)throw Error('Unknown import update target');old=expense(data,choice,match.version)}const kept=old?Object.fromEntries(fields.filter(k=>!obj.mapped.has(k)).map(k=>[k,old[k]])):{};const e=validateExpense({...entry.expense,...kept},data.project.id,old);e.source=obj.name+' / '+obj.sheet;e.sourceKey=entry.sourceKey;e.documentChecked=false;made.push(e);data.expenses=old?data.expenses.map(x=>x.id===old.id?e:x):[...data.expenses,e];count++;if(old)updated++}if(!count)throw Error('Choose at least one row to import');
-  const docs=[];for(const f of files)docs.push(await storeDocument(data,{vendor:made[0].vendor,description:made[0].reference||'Imported items'},f));
+  const docs=[],ctx={};for(const f of files)docs.push(await storeDocument(data,{vendor:made[0].vendor,description:made[0].reference||'Imported items'},f,ctx));
   for(const e of made){for(const d of docs)if(!e.documents.includes(d.id))e.documents.push(d.id);e.documentChecked=!!r.documentChecked&&docs.length>0;e.version=await version(e)}
   try{await save(data,'Imported '+(count-updated)+' new and updated '+updated+' expenses'+(docs.length?`, with ${docs.length===1?'one document':docs.length+' documents'} attached to each`:''))}catch(err){if(docs.length)throw Error('The document is in the FINANCE folder, but the import could not be saved. Refresh and import again. '+err.message);throw err}
   obj.committed=true;return {count,updated,attached:docs.length}}
@@ -104,12 +107,29 @@ async function action(route,r){
 }
 function checkFiles(files){if(files==null)return [];if(!Array.isArray(files))throw Error('Unexpected file list');if(files.length>5)throw Error('Attach at most 5 files in one save');for(const f of files){if(!['Invoice','Quotation','Payment evidence','Other'].includes(f?.kind))throw Error('Choose a document type');if(!String(f.content||'').length||String(f.content).length>Math.ceil(15*1024*1024/3)*4)throw Error('Choose a file up to 15 MB')}return files}
 // Uploads one supporting document into the FINANCE folder (once per file and type) and records it in the master data.
-async function storeDocument(data,e,f){
- if(!['Invoice','Quotation','Payment evidence','Other'].includes(f.kind))throw Error('Choose a document type');const bytes=bytes64(String(f.content||''));if(!bytes.length||bytes.length>15*1024*1024)throw Error('Choose a file up to 15 MB');
- const sha256=await hash(bytes);let d=data.documents.find(x=>x.sha256===sha256&&x.kind===f.kind);if(d)return d;
- const id=(await hash(sha256+f.kind)).slice(0,32),rel=dbx.folderFor(f.kind)+'/'+dbx.documentFileName({vendor:e.vendor,description:e.description,kind:f.kind,id,original:f.name}),path=dbx.documentPath(data.path,rel);
+const DOC_KINDS=['Invoice','Quotation','Payment evidence','Other'];
+// Files in the FINANCE folder for "Choose from Dropbox", newest first, with how many expenses use each.
+async function dropboxFiles(key){const data=cache.get(key)||await load(key);const used=new Map();for(const e of data.expenses)for(const id of e.documents)used.set(id,(used.get(id)||0)+1);
+ return (await dbx.financeFiles(data.path)).map(f=>{const d=data.documents.find(x=>x.path.toLowerCase()===f.path.toLowerCase());return {path:f.path,name:f.name,size:f.size,modified:f.modified,attached:d?used.get(d.id)||0:0,byApp:!!d&&!d.linked}}).sort((a,b)=>String(b.modified).localeCompare(String(a.modified)))}
+// Link a file that is already in the FINANCE folder (for example a quotation another team's automation saved)
+// where it is: nothing is copied, moved or renamed. The app reads it once to fingerprint it, unless known.
+async function linkDocument(data,p,known=null){if(!DOC_KINDS.includes(p?.kind))throw Error('Choose a document type');const rel=String(p.path||'');const full=dbx.documentPath(data.path,rel);
+ const had=data.documents.find(x=>x.path.toLowerCase()===rel.toLowerCase());if(had)return had;
+ let size=known?.size,sha256=known?.sha256;if(!sha256){const {bytes}=await dbx.download(full);if(bytes.length>15*1024*1024)throw Error('Choose a file up to 15 MB');size=bytes.length;sha256=await hash(bytes)}
+ const d={id:(await hash('link:'+rel.toLowerCase())).slice(0,32),project:data.project.id,name:rel.split('/').pop().slice(0,200),kind:p.kind,size,sha256,path:rel,linked:true,created:now()};data.documents.push(d);return d}
+function checkPicks(list){const p=Array.isArray(list)?list:[];if(p.length>5)throw Error('Attach at most 5 files in one save');return p.map(x=>({path:String(x?.path||''),kind:String(x?.kind||'')}))}
+async function storeDocument(data,e,f,ctx={}){
+ if(!DOC_KINDS.includes(f.kind))throw Error('Choose a document type');const bytes=bytes64(String(f.content||''));if(!bytes.length||bytes.length>15*1024*1024)throw Error('Choose a file up to 15 MB');
+ const sha256=await hash(bytes),same=data.documents.filter(x=>x.sha256===sha256&&x.kind===f.kind);
+ for(const d of same)if(await dbx.exists(dbx.documentPath(data.path,d.path)))return d;
+ // The same file may already be in the FINANCE folder, saved by someone else: link it instead of uploading a copy.
+ const fp=await dbx.dropboxHash(bytes);ctx.files=ctx.files||await dbx.financeFiles(data.path);const there=ctx.files.find(x=>x.hash===fp&&x.size===bytes.length);
+ if(there){const d=await linkDocument(data,{path:there.path,kind:f.kind},{size:bytes.length,sha256});(ctx.found=ctx.found||[]).push(d.path);return d}
+ const old=same.find(x=>!x.linked);await dbx.ensureFolder(data.path+'/'+dbx.folderFor(f.kind));
+ const id=old?old.id:(await hash(sha256+f.kind)).slice(0,32),rel=dbx.folderFor(f.kind)+'/'+dbx.documentFileName({vendor:e.vendor,description:e.description,kind:f.kind,id,original:f.name}),path=dbx.documentPath(data.path,rel);
  try{await dbx.upload(path,bytes)}catch(err){if(!(err instanceof dbx.DropboxError&&err.summary.includes('conflict')))throw err;const existing=await dbx.download(path);if(await hash(existing.bytes)!==sha256)throw Error('A different document already exists at this path')}
- d={id,project:data.project.id,name:String(f.name||'document').slice(0,200),kind:f.kind,size:bytes.length,sha256,path:rel,created:now()};data.documents.push(d);return d}
+ if(old){Object.assign(old,{path:rel,name:String(f.name||'document').slice(0,200),size:bytes.length,created:now()});return old}
+ const d={id,project:data.project.id,name:String(f.name||'document').slice(0,200),kind:f.kind,size:bytes.length,sha256,path:rel,created:now()};data.documents.push(d);return d}
 function parseDate(value){const s=String(value||'').trim();const m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);return m?`${m[3].length===2?'20'+m[3]:m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`:s}
 const stamp=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${[d.getHours(),d.getMinutes(),d.getSeconds()].map(n=>String(n).padStart(2,'0')).join('.')}`;
 export async function exportReportFile(key,revision,final){if(writing)throw Error('Wait for the current save to finish');writing=true;try{const data=await unchanged(key,revision);if(data.sheetEdits?.length)throw Error(pausedBySheets(data));if(final&&!finalReady(data))throw Error('Final report blocked: every vendor cost needs a cost type and a checked invoice or quotation, every 12WIRED row needs its amount from the project head, and billing settings must be confirmed.');if(final){const evidence=data.documents.filter(d=>['Invoice','Quotation'].includes(d.kind)&&data.expenses.some(e=>e.documents.includes(d.id)));for(const d of evidence){const path=ownDocument(data,d);try{const meta=await dbx.rpc('files/get_metadata',{path});if(meta['.tag']!=='file')throw Error('Not a file')}catch{throw Error('Supporting document unavailable in Dropbox: '+d.name+'. Reattach it before final export.')}}}const bytes=await buildWorkbook(data,{master:false,final});const filename=`${dbx.fileName(data.project.name)} - ${final?'Final':'Draft'} report - ${stamp()}.xlsx`;await dbx.upload(data.path+'/'+dbx.SUBFOLDERS.reports+'/'+filename,bytes);return {bytes,filename}}finally{writing=false}}
