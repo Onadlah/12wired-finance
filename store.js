@@ -1,17 +1,24 @@
-import * as dbx from './dropbox.js?v=2026-12-10.4';
-import {uid,now,clone,projectDefaults,validateExpense,validateSettings,decorate,finalReady,hash,version,contentHash,fields} from './model.js?v=2026-12-10.4';
-import {buildWorkbook,readWorkbook,readUpload} from './workbook.js?v=2026-12-10.4';
+import * as dbx from './dropbox.js?v=2026-12-17.1';
+import {uid,now,clone,projectDefaults,validateExpense,validateSettings,decorate,finalReady,hash,version,contentHash,fields} from './model.js?v=2026-12-17.1';
+import {buildWorkbook,readWorkbook,readUpload} from './workbook.js?v=2026-12-17.1';
 // A project is one event's FINANCE folder: /PROJECTS/<year>/<event>/<nn FINANCE>/Master Finance.xlsx.
 // The app refers to it by the master file's Dropbox ID ("key"); the workbook keeps its own project ID.
-let projects=[],cache=new Map(),imports=new Map(),known=new Map(),recalledFor=null,accessCache=new Map(),writing=false;
+let projects=[],cache=new Map(),imports=new Map(),known=new Map(),recalledFor,accessCache=new Map(),writing=false;
 const MAX=2000,ACCESS_TTL=5*60*1000;
 const bytes64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const masterPath=p=>p.path+'/'+dbx.MASTER;
 // Projects this device has seen, per signed-in account. Dropbox search can briefly miss a master that
 // was just saved, so a known project is checked directly instead of being dropped from the list.
-const knownKey=async()=>'12wired-known-projects:'+((await dbx.whoAmI()).email||'');
-async function recall(){const key=await knownKey();if(recalledFor===key)return;recalledFor=key;known=new Map();try{for(const p of JSON.parse(localStorage.getItem(key)||'[]'))if(p&&typeof p.id==='string'&&dbx.isFinanceFolder(p.path))known.set(p.id,{id:p.id,path:p.path,year:String(p.year),event:String(p.event),name:String(p.name)})}catch{}}
-async function remember(){try{localStorage.setItem(await knownKey(),JSON.stringify([...known.values()]))}catch{}}
+// The list is kept under the Dropbox account ID, never the email: one email can belong to several accounts.
+// Without an account ID the list stays in memory only.
+const KNOWN='12wired-known-projects:';
+const knownKey=async()=>{const id=(await dbx.whoAmI()).id;return id?KNOWN+id:null};
+function readList(key,into){try{for(const p of JSON.parse(localStorage.getItem(key)||'[]'))if(p&&typeof p.id==='string'&&dbx.isFinanceFolder(p.path)&&!into.has(p.id))into.set(p.id,{id:p.id,path:p.path,year:String(p.year),event:String(p.event),name:String(p.name)})}catch{}}
+async function recall(){const key=await knownKey();if(recalledFor===key)return;recalledFor=key;known=new Map();if(key)readList(key,known)}
+// Versions before 17 Dec 2026 kept the list under the email. Only after this account has reached PROJECTS do its
+// entries join the account's list; each is then checked against what this account can open. The email entry is removed.
+async function adoptEmailList(){if(!recalledFor)return;const email=(await dbx.whoAmI()).email;if(!email)return;readList(KNOWN+email,known);try{localStorage.removeItem(KNOWN+email)}catch{}}
+async function remember(){const key=await knownKey();if(!key)return;try{localStorage.setItem(key,JSON.stringify([...known.values()]))}catch{}}
 const byYear=(a,b)=>b.year.localeCompare(a.year)||a.event.localeCompare(b.event);
 function find(key){const p=projects.find(p=>p.id===key);if(!p)throw Error('Project not found. Refresh the project list.');return p}
 async function access(p,fresh=false){const c=accessCache.get(p.id);if(!fresh&&c&&Date.now()-c.at<ACCESS_TTL)return c.value;const value=await dbx.checkAccess(p.path);accessCache.set(p.id,{at:Date.now(),value});return value}
@@ -28,7 +35,7 @@ function expense(data,id,v){const e=data.expenses.find(e=>e.id===id);if(!e||e.ve
 const ownDocument=(data,d)=>{try{return dbx.documentPath(data.path,d.path)}catch{throw Error('Supporting document '+d.name+' is outside this event’s FINANCE folder. Reattach it.')}};
 export async function api(route,r){
  if(route==='projects'){
-  await recall();const listed=await dbx.listProjects();for(const p of listed)known.set(p.id,p);
+  await recall();const listed=await dbx.listProjects();await adoptEmailList();for(const p of listed)known.set(p.id,p);
   for(const p of [...known.values()]){if(listed.some(x=>x.id===p.id))continue;try{const meta=await dbx.rpc('files/get_metadata',{path:dbx.safePath(masterPath(p))});if(meta['.tag']!=='file'||meta.id!==p.id)known.delete(p.id)}catch(e){if(e instanceof dbx.DropboxError&&e.status===409)known.delete(p.id)}}
   await remember();projects=[...known.values()].sort(byYear);return projects.map(p=>({id:p.id,name:p.name,demo:false}))}
  if(route==='events')return dbx.listEvents();

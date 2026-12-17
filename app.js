@@ -1,7 +1,7 @@
-import {api as storageApi,exportReportFile,documentFile,masterFile,folderAccess} from './store.js?v=2026-12-10.4';
-import {connectDropbox,finishConnection,connected,disconnect,REDIRECT} from './dropbox.js?v=2026-12-10.4';
-import {grouped, numericValue, enhanceNumbers} from './numbers.js?v=2026-12-10.4';
-import {COST_TYPES,TAX_TYPES,INTERNAL,isInternal,taxFromRate,percent} from './model.js?v=2026-12-10.4';
+import {api as storageApi,exportReportFile,documentFile,masterFile,folderAccess} from './store.js?v=2026-12-17.1';
+import {connectDropbox,finishConnection,connected,disconnect,REDIRECT} from './dropbox.js?v=2026-12-17.1';
+import {grouped, numericValue, enhanceNumbers} from './numbers.js?v=2026-12-17.1';
+import {COST_TYPES,TAX_TYPES,INTERNAL,isInternal,taxFromRate,percent} from './model.js?v=2026-12-17.1';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>new Intl.NumberFormat('en-US',{maximumFractionDigits:2}).format(n||0);
@@ -16,7 +16,7 @@ const LOGO='<img class="logo" src="brand/logo.png" alt="12WIRED" width="640" hei
 const refreshIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>';
 let projects=[],state=null,view='overview',search='',filter='',category='',upload=null,preview=null;
 let current=localStorage.getItem('12wired-mobile-project');
-const APP_VERSION='2026-12-10.4';
+const APP_VERSION='2026-12-17.1';
 let busyCount=0,importDocs=[];
 function busy(label){busyCount++;document.documentElement.classList.add('is-busy');const m=$('#modal'),hosts=m&&m.open?[m]:[document.body];for(const host of hosts){let b=host.querySelector(':scope>.busybar');if(!b){b=document.createElement('div');b.className='busybar';b.setAttribute('role','status');b.innerHTML='<span class="busybar-line"></span><span class="busybar-label"></span>';host.prepend(b)}b.querySelector('.busybar-label').textContent=label}return ()=>{busyCount=Math.max(0,busyCount-1);if(!busyCount){document.documentElement.classList.remove('is-busy');document.querySelectorAll('.busybar').forEach(x=>x.remove())}}}
 async function withBusy(label,work){const done=busy(label);try{return await work()}finally{done()}}

@@ -16,7 +16,7 @@ const SUB=Object.values(SUBFOLDERS);
 export const KIND_FOLDERS={Invoice:'Quotations/Invoice',Quotation:'Quotations/Quotation','Payment evidence':'Quotations/Payment Evidence',Other:'Quotations/Other'};
 export const APP_FOLDERS=[SUBFOLDERS.quotations,...Object.values(KIND_FOLDERS),SUBFOLDERS.reports];
 const WRITE_DIRS=new Set([...SUB,...Object.values(KIND_FOLDERS)]);
-const NO_PROJECTS='This Dropbox account has no PROJECTS folder. Sign in with your 12WIRED team Dropbox account.';
+const NO_PROJECTS='This Dropbox account cannot see the 12WIRED PROJECTS folder. If you have more than one Dropbox account, connect again and choose your 12WIRED team account.';
 const TOKEN_KEY='12w-dropbox-session',STATE_KEY='12w-dropbox-pkce';
 const b64url=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 const random=()=>b64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -46,7 +46,9 @@ async function checked(res){
 async function send(url,headers,body){return checked(await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+await token(),...headers},body,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'}))}
 // Who is signed in, and the team-space root. Team folders such as PROJECTS sit in the team root,
 // so file calls carry Dropbox-API-Path-Root when the team root differs from the member's home.
-export async function whoAmI(){if(account)return account;const a=await (await send('https://api.dropboxapi.com/2/users/get_current_account',{'Content-Type':'application/json'},'null')).json();const r=a.root_info||{};account={name:a.name?.display_name||'',email:a.email||'',team:r['.tag']==='team',root:r.root_namespace_id&&r.root_namespace_id!==r.home_namespace_id?String(r.root_namespace_id):null};return account}
+// "id" is the Dropbox account ID, the only value that identifies an account. One email can belong to
+// several Dropbox accounts, so the email is for display only.
+export async function whoAmI(){if(account)return account;const a=await (await send('https://api.dropboxapi.com/2/users/get_current_account',{'Content-Type':'application/json'},'null')).json();const r=a.root_info||{};account={id:typeof a.account_id==='string'?a.account_id:'',name:a.name?.display_name||'',email:a.email||'',team:r['.tag']==='team',root:r.root_namespace_id&&r.root_namespace_id!==r.home_namespace_id?String(r.root_namespace_id):null};return account}
 async function pathRoot(){const a=await whoAmI();return a.root?{'Dropbox-API-Path-Root':JSON.stringify({'.tag':'root',root:a.root})}:{}}
 export async function rpc(route,args){const headers={'Content-Type':'application/json',...(route.startsWith('files/')?await pathRoot():{})};const res=await send('https://api.dropboxapi.com/2/'+route,headers,args===undefined?'null':JSON.stringify(args));return res.status===204?null:res.json()}
 
